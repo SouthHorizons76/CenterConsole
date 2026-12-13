@@ -15,6 +15,7 @@ public sealed partial class MainViewModel : ObservableObject
     public AppVolumeViewModel AppVolume { get; }
     public TarkovViewModel Tarkov { get; }
     public TarkovAudioViewModel TarkovAudio { get; }
+    public OverlayViewModel Overlay { get; }
 
     [ObservableProperty]
     private bool runAtStartup;
@@ -27,6 +28,7 @@ public sealed partial class MainViewModel : ObservableObject
         IStartupService startupService,
         ITarkovMatchWatcher tarkovMatchWatcher,
         ITarkovAudioService tarkovAudioService,
+        IOverlayServerService overlayServerService,
         AppSettings settings,
         Action saveSettings)
     {
@@ -39,6 +41,7 @@ public sealed partial class MainViewModel : ObservableObject
         AppVolume = new AppVolumeViewModel(appVolumeService, settings, saveSettings);
         Tarkov = new TarkovViewModel(tarkovMatchWatcher, settings, saveSettings);
         TarkovAudio = new TarkovAudioViewModel(tarkovAudioService, elevationService, settings, saveSettings);
+        Overlay = new OverlayViewModel(overlayServerService, settings, saveSettings);
 
         runAtStartup = settings.RunAtStartup;
     }

@@ -45,4 +45,9 @@ public sealed class AppSettings
         Modifiers = HotkeyModifiers.Control | HotkeyModifiers.Alt,
         VirtualKey = 0x46, // 'F' (footsteps)
     };
+
+    /// <summary>Runs the obs-kit overlay server (node server.cjs) in the background.</summary>
+    public bool OverlayServerEnabled { get; set; } = true;
+    /// <summary>The obs-kit folder; null means auto-detect.</summary>
+    public string? OverlayKitFolder { get; set; }
 }

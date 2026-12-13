@@ -1,10 +1,10 @@
 using System.IO;
 using System.Linq;
 using System.Media;
-using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
+using System.Windows.Threading;
 using CenterConsole.App.ViewModels;
 using CenterConsole.Core.Models;
 using CenterConsole.Core.Services;
@@ -24,12 +24,15 @@ public partial class App : Application
     private IStartupService _startupService = null!;
     private IHotkeyService _hotkeyService = null!;
     private ITarkovMatchWatcher _tarkovMatchWatcher = null!;
+    private IOverlayServerService _overlayServer = null!;
     private DateTime _lastMatchNotificationUtc = DateTime.MinValue;
     private SoundPlayer? _matchFoundSound;
     private MainWindow _mainWindow = null!;
     private MainViewModel _mainViewModel = null!;
     private TaskbarIcon _taskbarIcon = null!;
     private System.Drawing.Icon? _currentTrayIcon;
+    private DispatcherTimer? _trayRetryTimer;
+    private bool _taskbarCreatedAllowed;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -79,10 +82,11 @@ public partial class App : Application
         _startupService = new StartupService();
         _hotkeyService = new HotkeyService();
         _tarkovMatchWatcher = new TarkovMatchWatcher();
+        _overlayServer = new OverlayServerService();
 
         _mainViewModel = new MainViewModel(
             _microphoneService, _cameraBlockService, _appVolumeService, _elevationService, _startupService,
-            _tarkovMatchWatcher, new TarkovAudioService(), _settings, SaveSettings);
+            _tarkovMatchWatcher, new TarkovAudioService(), _overlayServer, _settings, SaveSettings);
 
         // Reconciles the scheduled task with the persisted setting on every launch (e.g. if the task
         // was removed externally, or this is a fresh settings.json from a copied install).
@@ -118,32 +122,76 @@ public partial class App : Application
 
         // The icon is never parented to a shown Window, so its normal Loaded-triggered registration
         // never fires. ForceCreate() is H.NotifyIcon's documented escape hatch for windowless apps.
-        ForceCreateTaskbarIconWithRetry();
+        StartTaskbarIconCreation();
     }
 
-    private void ForceCreateTaskbarIconWithRetry()
+    /// <summary>
+    /// Launched by the logon task, CenterConsole can start long before Explorer creates the taskbar:
+    /// a post-update "finish setting up" page or a full-screen Windows ad holds it back until the user
+    /// clicks through, which can take minutes. A missing taskbar is therefore never fatal: the app runs
+    /// (hotkeys, overlay server, compressor) and the icon appears as soon as the taskbar exists.
+    /// </summary>
+    private void StartTaskbarIconCreation()
     {
-        // Launched via the logon scheduled task, CenterConsole can start running before Explorer has
-        // finished creating the shell's tray notification window - ForceCreate() throws
-        // InvalidOperationException in that narrow window. Retrying briefly rides out the race instead
-        // of crashing before the app ever gets a chance to show its icon.
-        const int maxAttempts = 20;
-        const int retryDelayMs = 500;
+        if (TryCreateTaskbarIcon())
+            return;
 
-        for (int attempt = 1; attempt < maxAttempts; attempt++)
+        // Explorer broadcasts TaskbarCreated when the taskbar appears, and H.NotifyIcon re-adds the icon
+        // when it hears it; the broadcast also covers Explorer restarts later on. The timer is a fallback
+        // in case the broadcast is missed.
+        _taskbarIcon.TrayIcon.MessageWindow.TaskbarCreated += (_, _) => Dispatcher.BeginInvoke(() => TryCreateTaskbarIcon());
+        _trayRetryTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        _trayRetryTimer.Tick += (_, _) => TryCreateTaskbarIcon();
+        _trayRetryTimer.Start();
+    }
+
+    private bool TryCreateTaskbarIcon()
+    {
+        try
         {
-            try
-            {
-                _taskbarIcon.ForceCreate();
-                return;
-            }
-            catch (InvalidOperationException)
-            {
-                Thread.Sleep(retryDelayMs);
-            }
+            // Returns immediately if H.NotifyIcon already re-created the icon on TaskbarCreated; calling it
+            // anyway applies the Efficiency Mode setting that only ForceCreate sets.
+            _taskbarIcon.ForceCreate();
+        }
+        catch (InvalidOperationException)
+        {
+            // Taskbar isn't there yet. The first attempt has created H.NotifyIcon's message window, so
+            // TaskbarCreated can now be let through to it.
+            AllowTaskbarCreatedMessage();
+            return false;
         }
 
-        _taskbarIcon.ForceCreate();
+        AllowTaskbarCreatedMessage();
+        _trayRetryTimer?.Stop();
+        _trayRetryTimer = null;
+        return true;
+    }
+
+    /// <summary>
+    /// CenterConsole runs elevated, and UIPI drops window messages sent from Explorer (medium integrity)
+    /// to higher-integrity windows unless each window opts in. Without this, the TaskbarCreated broadcast
+    /// never arrives and the icon is lost for good when Explorer starts late or restarts.
+    /// </summary>
+    private void AllowTaskbarCreatedMessage()
+    {
+        if (_taskbarCreatedAllowed || !_taskbarIcon.TrayIcon.MessageWindow.IsCreated)
+            return;
+
+        uint message = NativeMethods.RegisterWindowMessage("TaskbarCreated");
+        if (message != 0)
+            _taskbarCreatedAllowed = NativeMethods.ChangeWindowMessageFilterEx(
+                _taskbarIcon.TrayIcon.MessageWindow.Handle, message, NativeMethods.MSGFLT_ALLOW, IntPtr.Zero);
+    }
+
+    private static class NativeMethods
+    {
+        public const uint MSGFLT_ALLOW = 1;
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        public static extern uint RegisterWindowMessage(string lpString);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+        public static extern bool ChangeWindowMessageFilterEx(IntPtr hWnd, uint message, uint action, IntPtr pChangeFilterStruct);
     }
 
     private void RegisterHotkeys()
@@ -194,6 +242,9 @@ public partial class App : Application
         var tarkovAudioItem = new MenuItem { Header = "Compressor", IsCheckable = true };
         tarkovAudioItem.Click += (_, _) => _mainViewModel.TarkovAudio.Toggle();
 
+        var studioItem = new MenuItem { Header = "Open Overlay Studio" };
+        studioItem.Click += (_, _) => _mainViewModel.Overlay.OpenStudio();
+
         var settingsItem = new MenuItem { Header = "Open Settings" };
         settingsItem.Click += (_, _) => ShowMainWindow();
 
@@ -206,9 +257,11 @@ public partial class App : Application
             muteItem.IsChecked = _mainViewModel.Microphone.IsMuted;
             tarkovAudioItem.IsChecked = _mainViewModel.TarkovAudio.Enabled;
             tarkovAudioItem.IsEnabled = _mainViewModel.TarkovAudio.IsSetUp;
+            studioItem.IsEnabled = _mainViewModel.Overlay.IsRunning;
         };
         contextMenu.Items.Add(muteItem);
         contextMenu.Items.Add(tarkovAudioItem);
+        contextMenu.Items.Add(studioItem);
         contextMenu.Items.Add(settingsItem);
         contextMenu.Items.Add(new Separator());
 
@@ -268,6 +321,10 @@ public partial class App : Application
         if (_settings.TarkovMatchPlaySound)
             PlayMatchFoundSound();
 
+        // The balloon needs the tray icon; while the taskbar is still missing, the sound is all there is.
+        if (!_taskbarIcon.IsCreated)
+            return;
+
         // respectQuietTime: false so the toast still shows while a fullscreen game is focused.
         _taskbarIcon.ShowNotification(
             "Match found", isTest ? "Test notification from CenterConsole." : "Escape from Tarkov found a game.",
@@ -299,6 +356,7 @@ public partial class App : Application
     private void ExitApplication()
     {
         _mainWindow.IsExiting = true;
+        _trayRetryTimer?.Stop();
         _hotkeyService.UnregisterAll();
         SaveSettings();
         _taskbarIcon.Dispose();
@@ -306,6 +364,7 @@ public partial class App : Application
         _microphoneService.Dispose();
         _appVolumeService.Dispose();
         _tarkovMatchWatcher.Dispose();
+        _overlayServer.Dispose();
         _mainViewModel.TarkovAudio.Shutdown();
         _matchFoundSound?.Dispose();
         _mainWindow.Close();

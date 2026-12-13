@@ -238,6 +238,38 @@
             </ScrollViewer>
         </TabItem>
 
+        <TabItem Header="Overlay">
+            <StackPanel Margin="16">
+                <CheckBox Content="Run the OBS overlay server in the background"
+                          IsChecked="{Binding Overlay.Enabled}"/>
+                <TextBlock Margin="24,4,0,0" Foreground="Gray" TextWrapping="Wrap" MaxWidth="450" HorizontalAlignment="Left"
+                           Text="Replaces start.cmd: no console window. The server starts and stops with CenterConsole and restarts itself if it crashes."/>
+
+                <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+                    <TextBlock Text="Status: " FontWeight="Bold"/>
+                    <TextBlock Text="{Binding Overlay.StatusText}" TextWrapping="Wrap" MaxWidth="500"/>
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                    <Button Content="Open studio" Padding="10,2"
+                            IsEnabled="{Binding Overlay.IsRunning}"
+                            Click="OnOpenOverlayStudioClick"/>
+                    <Button Content="Restart server" Padding="10,2" Margin="8,0,0,0"
+                            IsEnabled="{Binding Overlay.Enabled}"
+                            ToolTip="Restart after editing config.js so the server picks up the changes."
+                            Click="OnRestartOverlayServerClick"/>
+                </StackPanel>
+
+                <TextBlock Text="obs-kit folder" FontWeight="Bold" Margin="0,16,0,4"/>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="{Binding Overlay.FolderText}" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" MaxWidth="420"/>
+                    <Button Content="Browse..." Margin="12,0,0,0" Padding="10,2"
+                            Click="OnBrowseOverlayKitClick"/>
+                </StackPanel>
+            </StackPanel>
+        </TabItem>
+
     </TabControl>
     </DockPanel>
 </Window>

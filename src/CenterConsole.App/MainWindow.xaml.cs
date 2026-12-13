@@ -72,6 +72,35 @@ public partial class MainWindow : Window
             _viewModel.Tarkov.SetLogsFolder(dialog.FolderName);
     }
 
+    private void OnOpenOverlayStudioClick(object sender, RoutedEventArgs e)
+    {
+        _viewModel.Overlay.OpenStudio();
+    }
+
+    private void OnRestartOverlayServerClick(object sender, RoutedEventArgs e)
+    {
+        _viewModel.Overlay.Restart();
+    }
+
+    private void OnBrowseOverlayKitClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFolderDialog
+        {
+            Title = "Select the obs-kit folder (contains server.cjs)",
+            InitialDirectory = _viewModel.Overlay.EffectiveKitFolder ?? string.Empty,
+        };
+        if (dialog.ShowDialog(this) != true)
+            return;
+
+        if (!OverlayServerService.IsKitFolder(dialog.FolderName))
+        {
+            MessageBox.Show($"{OverlayServerService.ServerScript} isn't in that folder. Select the obs-kit folder itself.",
+                "Not an obs-kit folder", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        _viewModel.Overlay.SetKitFolder(dialog.FolderName);
+    }
+
     private void OnTestTarkovNotificationClick(object sender, RoutedEventArgs e)
     {
         _viewModel.Tarkov.SendTestNotification();
